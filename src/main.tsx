@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { domAnimation, LazyMotion } from 'motion/react'
 import { registerSW } from 'virtual:pwa-register'
 import App from './App'
 import './styles.css'
@@ -23,6 +24,8 @@ registerSW({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <LazyMotion features={domAnimation} strict>
+      <App />
+    </LazyMotion>
   </StrictMode>,
 )

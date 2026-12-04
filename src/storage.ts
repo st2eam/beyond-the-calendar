@@ -1,4 +1,5 @@
 import { openDB } from 'idb'
+import type { ChapterColor } from './chapter-palette'
 
 export type Mood = '平静' | '明亮' | '充实' | '疲惫' | '低落' | ''
 
@@ -21,7 +22,7 @@ export type Chapter = {
   title: string
   start: string
   end?: string
-  color: 'terracotta' | 'moss' | 'ochre' | 'plum'
+  color: ChapterColor
   description?: string
 }
 
@@ -121,6 +122,16 @@ export async function saveSnapshot(snapshot: LifeSnapshot) {
   await db.put(STORE_NAME, cloneSnapshot(snapshot), SNAPSHOT_KEY)
 }
 
+export async function updateChapters(update: (chapters: Chapter[]) => Chapter[]) {
+  const db = await getDatabase()
+  const transaction = db.transaction(STORE_NAME, 'readwrite')
+  const snapshot: LifeSnapshot = (await transaction.store.get(SNAPSHOT_KEY)) ?? cloneSnapshot(emptySnapshot)
+  const chapters = update(snapshot.chapters)
+  await transaction.store.put({ ...snapshot, chapters }, SNAPSHOT_KEY)
+  await transaction.done
+  return chapters
+}
+
 export function isoDate(date: Date) {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
@@ -170,6 +181,29 @@ export function buildLifeMap(birthDate: string, years = 100) {
     }
     return { year, cells }
   }).filter((row) => row.cells.length > 0)
+}
+
+export function indexImportantDays(rows: ReturnType<typeof buildLifeMap>, importantDays: ImportantDay[]) {
+  const byDate = new Map<string, ImportantDay[]>()
+
+  function add(date: string, event: ImportantDay) {
+    const events = byDate.get(date)
+    if (events) events.push(event)
+    else byDate.set(date, [event])
+  }
+
+  for (const event of importantDays) {
+    if (!event.date) continue
+    if (event.type !== 'annual') {
+      add(event.date, event)
+      continue
+    }
+    for (const row of rows) {
+      const date = `${row.year}${event.date.slice(4)}`
+      if (row.cells.includes(date)) add(date, event)
+    }
+  }
+  return byDate
 }
 
 export function formatLifeDay(birthDate: string, date = new Date()) {
