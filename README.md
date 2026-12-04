@@ -27,7 +27,11 @@ Sites 只托管前端静态文件，不保存用户日记、照片或其他个�
 npm run build
 ```
 
-正式发布时，将同一个 Git 提交分别推送到 GitHub 和 Sites 源仓库，再使用 Sites 保存版本并部署。项目不使用 GitHub Pages，也不使用 GitHub Actions 部署。不要把 `.env`、恢复码、密钥或其他生产凭据提交到仓库。
+Sites 发布时，将 Git 提交推送到 Sites 源仓库，再使用 Sites 保存版本并部署。
+
+GitHub Pages 由 GitHub Actions 自动发布。首次设置时，在 GitHub 仓库的 **Settings → Pages → Build and deployment** 中将 **Source** 设为 **GitHub Actions**。之后每次推送到 `main`，工作流都会安装锁定的依赖、构建 H5 并发布 `dist`。也可以在 **Actions → Deploy H5 to GitHub Pages** 中从 `main` 手动运行。部署成功后，访问地址会显示在工作流的部署环境中。
+
+不要把 `.env`、恢复码、密钥或其他生产凭据提交到仓库。
 
 ## 当前 MVP
 
