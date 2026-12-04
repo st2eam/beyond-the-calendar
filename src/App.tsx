@@ -424,8 +424,16 @@ function App() {
   const recordHeadingRef = useRef<HTMLHeadingElement>(null)
   const jumpToRecordRef = useRef(false)
   const [snapshot, setSnapshot] = useState<LifeSnapshot | null>(null)
-  const [selectedDate, setSelectedDate] = useState(todayIso())
-  const [draftRecord, setDraftRecord] = useState<DailyRecord | null>(null)
+  const [selectedDate, setSelectedDateState] = useState(todayIso())
+  const activeDayRef = useRef({ date: selectedDate })
+  const setSelectedDate = useCallback((date: string) => {
+    if (activeDayRef.current.date === date) return
+    // A return visit to the same date is a new editing session.
+    activeDayRef.current = { date }
+    setSelectedDateState(date)
+  }, [])
+  const [recordDraft, setDraftRecord] = useState<DailyRecord | null>(null)
+  const draftRecord = recordDraft?.date === selectedDate ? recordDraft : null
   const [tagInput, setTagInput] = useState('')
   const [showSettings, setShowSettings] = useState(false)
   const [showChapters, setShowChapters] = useState(false)
@@ -519,7 +527,7 @@ function App() {
     }
     jumpToRecordRef.current = true
     setSelectedDate(date)
-  }, [focusRecordHeading, selectedDate])
+  }, [focusRecordHeading, selectedDate, setSelectedDate])
 
   function locateDateOnMap(start: string, end = start) {
     const firstMapDate = rows[0]?.cells[0]
@@ -559,7 +567,7 @@ function App() {
   }
 
   async function saveRecord() {
-    if (!snapshot || !draftRecord) return
+    if (!snapshot || !draftRecord || draftRecord.date !== activeDayRef.current.date) return
     const meaningful = draftRecord.note.trim() || draftRecord.mood || draftRecord.tags.length || draftRecord.people.length || draftRecord.location || draftRecord.photos.length || draftRecord.important
     const records = { ...snapshot.records }
     if (!meaningful) delete records[selectedDate]
@@ -567,19 +575,32 @@ function App() {
     await persist({ ...snapshot, records }, '这一天已经留下')
   }
 
+  function updateDraft(update: (current: DailyRecord) => DailyRecord, date = selectedDate) {
+    setDraftRecord((current) => current?.date === date ? update(current) : current)
+  }
+
   function addTag() {
     const value = tagInput.trim()
     if (!draftRecord || !value || draftRecord.tags.includes(value)) return
-    setDraftRecord({ ...draftRecord, tags: [...draftRecord.tags, value] })
+    updateDraft((current) => current.tags.includes(value) ? current : { ...current, tags: [...current.tags, value] })
     setTagInput('')
   }
 
   async function addPhotos(event: ChangeEvent<HTMLInputElement>) {
-    if (!draftRecord) return
-    const files = Array.from(event.target.files ?? []).slice(0, 9 - draftRecord.photos.length)
-    const photos = await Promise.all(files.map((file) => compressImage(file)))
-    setDraftRecord({ ...draftRecord, photos: [...draftRecord.photos, ...photos] })
-    event.target.value = ''
+    const day = activeDayRef.current
+    const files = Array.from(event.currentTarget.files ?? [])
+    event.currentTarget.value = ''
+    if (!draftRecord || draftRecord.date !== day.date || !files.length) return
+
+    const batch = files.slice(0, 9 - draftRecord.photos.length)
+    if (!batch.length) return
+    try {
+      const photos = await Promise.all(batch.map((file) => compressImage(file)))
+      if (activeDayRef.current !== day) return
+      updateDraft((current) => ({ ...current, photos: [...current.photos, ...photos].slice(0, 9) }), day.date)
+    } catch {
+      if (activeDayRef.current === day) setNotice('照片处理失败，请重试')
+    }
   }
 
   function closeChapters() {
@@ -747,7 +768,7 @@ function App() {
             )}
             <div className="map-frame" id="life-map-view">{showListView ? <div className="accessible-list" aria-label="按年份浏览人生格点">{rows.map((row) => <div className="accessible-year" key={row.year}><span>{row.year}</span><div>{row.cells.filter((date) => snapshot.records[date] || date === today || (showHolidays && holidayDates.has(date))).slice(0, 12).map((date) => <button key={date} title={showHolidays ? holidayDates.get(date) : undefined} onClick={() => selectDate(date)}>{showHolidays ? holidayDates.get(date) ?? (date === today ? '今天' : date.slice(5)) : date === today ? '今天' : date.slice(5)}</button>)}<button className="year-link" onClick={() => selectDate(row.cells[0])}>打开这一年 · {row.cells.length} 天</button></div></div>)}</div> : <LifeContributionMap rows={rows} today={today} selectedDate={selectedDate} records={snapshot.records} chapters={snapshot.chapters} importantDaysByDate={importantDaysByDate} holidayDates={holidayDates} showHolidays={showHolidays} showWeekends={showWeekends} location={mapLocation} onLocationComplete={completeMapLocation} onSelect={selectDate} />}</div></section>
 
-          <section className="lower-grid"><div className="record-panel panel-paper" id="day-point"><div className="panel-heading"><h2 ref={recordHeadingRef} tabIndex={-1}><time dateTime={selectedDate}>{formatChineseDate(selectedDate)}</time></h2><span className="record-state">{selectedRecord ? '已留下记录' : '还没有记录'}</span></div>{!selectedIsInMap && <p className="out-of-range">这个日期还不在你的人生地图里。</p>}<textarea aria-label="这一天的记录" value={draftRecord?.note ?? ''} onChange={(event) => draftRecord && setDraftRecord({ ...draftRecord, note: event.target.value })} placeholder="今天发生了什么？写给未来的自己……" /><div className="record-meta"><div className="mood-row"><span>今天的心情</span>{moods.map((mood) => <button key={mood} aria-pressed={draftRecord?.mood === mood} className={draftRecord?.mood === mood ? 'active' : ''} onClick={() => draftRecord && setDraftRecord({ ...draftRecord, mood })}>{mood}</button>)}</div><div className="record-field"><label htmlFor="location"><EnvironmentOutlined /> 地点</label><input id="location" value={draftRecord?.location ?? ''} onChange={(event) => draftRecord && setDraftRecord({ ...draftRecord, location: event.target.value })} placeholder="今天在哪里？" /></div><div className="record-field"><label htmlFor="people"><BookOutlined /> 人物</label><input id="people" value={draftRecord?.people.join('、') ?? ''} onChange={(event) => draftRecord && setDraftRecord({ ...draftRecord, people: event.target.value.split('、').map((item) => item.trim()).filter(Boolean) })} placeholder="和谁一起？用顿号分隔" /></div><div className="tag-row"><span><TagsOutlined /> 标签</span><div className="tag-list">{draftRecord?.tags.map((tag) => <button key={tag} className="tag" onClick={() => draftRecord && setDraftRecord({ ...draftRecord, tags: draftRecord.tags.filter((item) => item !== tag) })}>#{tag} <CloseOutlined /></button>)}<input aria-label="添加标签" value={tagInput} onChange={(event) => setTagInput(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && addTag()} onBlur={addTag} placeholder="添加标签" /></div></div><div className="photo-row"><div className="photo-row-label"><CameraOutlined /> 照片</div><div className="photo-grid">{draftRecord?.photos.map((photo, index) => <div className="photo-thumb" key={`${photo.slice(0, 16)}-${index}`}><img src={photo} alt="日点照片" /><button aria-label="移除照片" onClick={() => draftRecord && setDraftRecord({ ...draftRecord, photos: draftRecord.photos.filter((_, photoIndex) => photoIndex !== index) })}><CloseOutlined /></button></div>)}{(draftRecord?.photos.length ?? 0) < 9 && <label className="photo-add"><CameraOutlined /><span>添加照片</span><input type="file" aria-label="添加照片" accept="image/*" multiple onChange={addPhotos} /></label>}</div></div><Checkbox className="important-toggle" label="把这一天标为重要日子" checked={draftRecord?.important ?? false} onCheckedChange={(important) => draftRecord && setDraftRecord({ ...draftRecord, important })} /></div><div className="record-actions"><span>保存在此设备 · {draftRecord?.photos.length ?? 0}/9 张照片</span><Button className="primary-button small" onClick={saveRecord}>保存这一天</Button></div></div>
+          <section className="lower-grid"><div className="record-panel panel-paper" id="day-point"><div className="panel-heading"><h2 ref={recordHeadingRef} tabIndex={-1}><time dateTime={selectedDate}>{formatChineseDate(selectedDate)}</time></h2><span className="record-state">{selectedRecord ? '已留下记录' : '还没有记录'}</span></div>{!selectedIsInMap && <p className="out-of-range">这个日期还不在你的人生地图里。</p>}<textarea aria-label="这一天的记录" value={draftRecord?.note ?? ''} onChange={(event) => { const note = event.target.value; updateDraft((current) => ({ ...current, note })) }} placeholder="今天发生了什么？写给未来的自己……" /><div className="record-meta"><div className="mood-row"><span>今天的心情</span>{moods.map((mood) => <button key={mood} aria-pressed={draftRecord?.mood === mood} className={draftRecord?.mood === mood ? 'active' : ''} onClick={() => updateDraft((current) => ({ ...current, mood }))}>{mood}</button>)}</div><div className="record-field"><label htmlFor="location"><EnvironmentOutlined /> 地点</label><input id="location" value={draftRecord?.location ?? ''} onChange={(event) => { const location = event.target.value; updateDraft((current) => ({ ...current, location })) }} placeholder="今天在哪里？" /></div><div className="record-field"><label htmlFor="people"><BookOutlined /> 人物</label><input id="people" value={draftRecord?.people.join('、') ?? ''} onChange={(event) => { const people = event.target.value.split('、').map((item) => item.trim()).filter(Boolean); updateDraft((current) => ({ ...current, people })) }} placeholder="和谁一起？用顿号分隔" /></div><div className="tag-row"><span><TagsOutlined /> 标签</span><div className="tag-list">{draftRecord?.tags.map((tag) => <button key={tag} className="tag" onClick={() => updateDraft((current) => ({ ...current, tags: current.tags.filter((item) => item !== tag) }))}>#{tag} <CloseOutlined /></button>)}<input aria-label="添加标签" value={tagInput} onChange={(event) => setTagInput(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && addTag()} onBlur={addTag} placeholder="添加标签" /></div></div><div className="photo-row"><div className="photo-row-label"><CameraOutlined /> 照片</div><div className="photo-grid">{draftRecord?.photos.map((photo, index) => <div className="photo-thumb" key={`${photo.slice(0, 16)}-${index}`}><img src={photo} alt="日点照片" /><button aria-label="移除照片" onClick={() => updateDraft((current) => ({ ...current, photos: current.photos.filter((_, photoIndex) => photoIndex !== index) }))}><CloseOutlined /></button></div>)}{(draftRecord?.photos.length ?? 0) < 9 && <label className="photo-add"><CameraOutlined /><span>添加照片</span><input type="file" aria-label="添加照片" accept="image/*" multiple onChange={addPhotos} /></label>}</div></div><Checkbox className="important-toggle" label="把这一天标为重要日子" checked={draftRecord?.important ?? false} onCheckedChange={(important) => updateDraft((current) => ({ ...current, important }))} /></div><div className="record-actions"><span>保存在此设备 · {draftRecord?.photos.length ?? 0}/9 张照片</span><Button className="primary-button small" onClick={saveRecord}>保存这一天</Button></div></div>
             <aside className="side-column"><button ref={chapterEntryRef} className="feature-card chapter-card" onClick={() => setShowChapters(true)}><div><h3>人生章节</h3><p>为连续的日子，取一个名字。</p></div><ArrowRightOutlined className="feature-arrow" /></button><button className="feature-card milestone-card" onClick={openImportantDays}><div><h3>重要日子</h3><p>{snapshot.importantDays.length ? `已经记下 ${snapshot.importantDays.length} 个值得回望的日子。` : '记住那些改变了你的日子。'}</p></div><ArrowRightOutlined className="feature-arrow" /></button><div className="chapter-list">
               {snapshot.chapters.length ? snapshot.chapters.map((chapter) => (
                 <div className="chapter-line" key={chapter.id}>
